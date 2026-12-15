@@ -1033,7 +1033,7 @@ static void spacemit_i2c_choose_xfer_mode(struct spacemit_i2c_dev *spacemit_i2c)
 {
 	unsigned long timeout;
 	int idx = 0, cnt = 0, freq;
-	bool block = false;
+	bool block = false, zero_len = false;
 
 	/* scan msgs */
 	if (spacemit_i2c->high_mode)
@@ -1041,6 +1041,8 @@ static void spacemit_i2c_choose_xfer_mode(struct spacemit_i2c_dev *spacemit_i2c)
 	spacemit_i2c->rx_total = 0;
 	while (idx < spacemit_i2c->num) {
 		cnt += (spacemit_i2c->msgs + idx)->len + 1;
+		if ((spacemit_i2c->msgs + idx)->len == 0)
+			zero_len = true;
 		if ((spacemit_i2c->msgs + idx)->flags & I2C_M_RD)
 			spacemit_i2c->rx_total += (spacemit_i2c->msgs + idx)->len;
 
@@ -1056,8 +1058,31 @@ static void spacemit_i2c_choose_xfer_mode(struct spacemit_i2c_dev *spacemit_i2c)
 		idx++;
 	}
 
-	if (likely(spacemit_i2c->dma_disable) || block) {
+	/*
+	 * SMBus block reads (I2C_M_RECV_LEN) have their length in the first
+	 * byte, and zero-length messages (I2C address probes / SMBus quick
+	 * commands) have no buf; the FIFO path dereferences msg->buf and queues
+	 * a byte for a zero-length message, so both must stay on the per-byte
+	 * interrupt path.
+	 */
+	if (unlikely(block) || zero_len) {
 		spacemit_i2c->xfer_mode = SPACEMIT_I2C_MODE_INTERRUPT;
+
+	} else if (unlikely(spacemit_i2c->dma_disable)) {
+		/*
+		 * DMA is disabled on this bus, but the 8-byte FIFO still works
+		 * for short transfers and is far less IRQ-intensive than per-byte
+		 * interrupt mode.  This matters most on the PMIC I2C bus: dynamic
+		 * CPUfreq governors issue frequent regulator voltage updates, and
+		 * per-byte interrupt mode turns those into an IRQ storm on the
+		 * controller IRQ line.
+		 */
+		if (likely(cnt <= SPACEMIT_I2C_TX_FIFO_DEPTH)) {
+			spacemit_i2c->xfer_mode = SPACEMIT_I2C_MODE_FIFO;
+			spacemit_i2c_flush_fifo_buffer(spacemit_i2c);
+		} else {
+			spacemit_i2c->xfer_mode = SPACEMIT_I2C_MODE_INTERRUPT;
+		}
 
 #ifdef CONFIG_DEBUG_FS
 	} else if (unlikely(spacemit_i2c->dbgfs_mode != SPACEMIT_I2C_MODE_INVALID)) {
