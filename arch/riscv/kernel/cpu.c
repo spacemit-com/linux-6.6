@@ -313,13 +313,10 @@ static int c_show(struct seq_file *m, void *v)
 	unsigned long cpu_id = (unsigned long)v - 1;
 	struct riscv_cpuinfo *ci = per_cpu_ptr(&riscv_cpuinfo, cpu_id);
 	struct device_node *node = of_get_cpu_node(cpu_id, NULL);
-	const char *compat, *model;
+	const char *compat;
 
 	seq_printf(m, "processor\t: %lu\n", cpu_id);
 	seq_printf(m, "hart\t\t: %lu\n", cpuid_to_hartid_map(cpu_id));
-
-	if (!of_property_read_string(node, "model", &model))
-		seq_printf(m, "model name\t: %s\n", model);
 
 #ifdef CONFIG_SOC_SPACEMIT
 	print_isa(m, cpu_id);
